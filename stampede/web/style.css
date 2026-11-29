@@ -156,7 +156,7 @@ main { flex: 1; min-width: 0; padding: 22px 26px 60px; }
 .big small { font-size: 14px; font-weight: 500; color: var(--muted); margin-left: 3px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin-top: 10px; font-size: 13px; }
 .kv dt { color: var(--muted); }
-.kv dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.kv dd { margin: 0; text-align: right; min-width: 0; }
 .ok-t { color: var(--ok); } .warn-t { color: var(--warn); } .bad-t { color: var(--bad); }
 .muted { color: var(--muted); }
 
@@ -284,3 +284,16 @@ td .btns { margin: 0; flex-wrap: nowrap; }
 .span2 { grid-column: span 2; }
 .span2 > .card { height: 100%; }
 @media (max-width: 820px) { .span2 { grid-column: auto; } }
+.ctr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ctr:last-child { border-bottom: 0; padding-bottom: 0; }
+.ctr-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ctr .kv { max-width: 520px; }
+.ctr .btns { margin-top: 10px; }
+.kv dd { overflow-wrap: break-word; }
+/* phones: one card per row so values have room (the overview keeps two) */
+@media (max-width: 560px) {
+  .grid, .grid.wide { grid-template-columns: 1fr; }
+  .grid.overview { grid-template-columns: 1fr 1fr; }
+  .grid.overview .kv { font-size: 12px; }
+  .span2 { grid-column: auto; }
+}

@@ -88,18 +88,57 @@ def inspect(name: str) -> dict:
 
 
 def memory_usage(name: str) -> int | None:
-    """Bytes of RAM the container uses right now (page cache left out, like `docker stats`)."""
+    """Bytes of RAM the container uses right now (page cache left out, like `docker stats`).
+
+    Raspberry Pi kernels often ship with the memory cgroup switched off, and then Docker
+    reports nothing. In that case the container's processes are added up instead.
+    """
     try:
         s = _call("GET", f"/containers/{_q(name)}/stats?stream=false&one-shot=true", timeout=5)
     except DockerError:
         return None
     m = (s or {}).get("memory_stats") or {}
     usage = m.get("usage")
-    if usage is None:
+    if usage:
+        stats = m.get("stats") or {}
+        cache = stats.get("inactive_file", stats.get("total_inactive_file", 0))
+        return max(0, usage - cache)
+    return _memory_from_processes(name)
+
+
+def _pss_kb(pid: str) -> int:
+    """Proportional memory of one process: shared pages are split between their users,
+    so many Apache workers don't get counted many times over."""
+    try:
+        with open(f"/proc/{pid}/smaps_rollup") as f:
+            for line in f:
+                if line.startswith("Pss:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def _memory_from_processes(name: str) -> int | None:
+    try:
+        top = _call("GET", f"/containers/{_q(name)}/top", timeout=5) or {}
+    except DockerError:
         return None
-    stats = m.get("stats") or {}
-    cache = stats.get("inactive_file", stats.get("total_inactive_file", 0))
-    return max(0, usage - cache)
+    titles = top.get("Titles") or []
+    if "PID" not in titles:
+        return None
+    col = titles.index("PID")
+    pids = [row[col] for row in top.get("Processes") or [] if len(row) > col]
+    if not pids:
+        return None
+    return sum(_pss_kb(p) for p in pids) * 1024
 
 
 def action(name: str, what: str) -> None:
