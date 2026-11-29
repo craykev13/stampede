@@ -1,0 +1,23 @@
+[Unit]
+Description=Stampede agent (watches the NAS server, runs the admin page's actions)
+Wants=network-online.target
+After=network-online.target docker.service remote-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/stampede agent
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+RuntimeDirectory=stampede
+RuntimeDirectoryMode=0755
+StateDirectory=stampede
+StateDirectoryMode=0700
+# Runs as root because it mounts the share, talks to Docker and can reboot.
+# No ProtectSystem/PrivateTmp here on purpose: those give the service its own private view of
+# mounts, and then "remount" would only fix the share inside the agent, not for Nextcloud.
+Nice=5
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

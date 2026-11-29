@@ -1,0 +1,70 @@
+<p align="center"><img src="stampede/web/logo.svg" width="88" alt=""></p>
+
+<h1 align="center">Stampede</h1>
+<p align="center">A small admin page for a Raspberry Pi NAS server.<br>
+Watches the WiFi, the NAS share, Nextcloud and the Pi itself, keeps 30 days of history, and has buttons for the usual fixes.</p>
+
+![Overview](docs/overview.png)
+
+## What it watches
+
+| | |
+|---|---|
+| **Network** | WiFi signal (dBm), link speed, band, every disconnect logged, live traffic, Tailscale state |
+| **NAS share** | Mounted / not mounted / **stuck** (a dead CIFS share that would hang `df` is detected with a timeout instead of freezing everything), space used, ping to the NAS, whether its SMB port answers, a hint if the fstab line is missing `nofail,_netdev` |
+| **Nextcloud** | Container state, restarts, memory, whether the web page actually answers (and how fast), version, maintenance mode, available updates |
+| **Pi** | CPU, temperature, memory, SSD, load, under-voltage / throttling flags, uptime, and whether the last restart was a clean shutdown or a power cut |
+
+**Buttons:** start / stop / restart containers, remount the share (force-remount when it's stuck), check for Nextcloud updates, reboot (type the hostname to confirm).
+
+Everything is graphed over 1 h / 6 h / 24 h / 7 d / 30 d, and changes (WiFi drops, NAS going away, power cuts…) land in an event log.
+
+## How it's built
+
+- **Python standard library only**, plain HTML/CSS/JS page, no internet needed, no build step.
+- **Two services.** `stampede-agent` runs as root: it samples every 5 s, writes history to SQLite every 30 s, and carries out the few allowed actions. `stampede-web` runs as an unprivileged `stampede` user behind a locked-down systemd unit. It can only pass a fixed list of requests to the agent over a local socket, so the page itself can't touch the system.
+- Login is a PBKDF2-hashed password, rate-limited. The session cookie is HttpOnly and SameSite=Strict, POSTs require a custom header plus an Origin check, and a strict CSP blocks anything from outside.
+- `/run/stampede/attention` always holds `ok`, `warn` or `bad` plus the reasons, ready for a status LED.
+
+## Install
+
+On the Pi:
+
+```bash
+git clone https://github.com/craykev13/stampede.git
+cd stampede
+sudo python3 install.py            # asks a few questions, detects your share + Nextcloud
+```
+
+Then open `http://<pi-address>:8490`, or the Tailscale address from anywhere.
+
+Optional extras it uses if present: `iw` (WiFi link speed: `sudo apt install iw`), `vcgencmd`, `docker`, `tailscale`.
+
+```bash
+sudo python3 install.py --dry-run          # show what it would do
+sudo python3 install.py --uninstall        # keeps settings + history
+sudo python3 install.py --uninstall --purge
+```
+
+Updating: `git pull && sudo python3 install.py` (your settings are kept).
+
+## Command line
+
+```bash
+stampede status        # the whole picture in the terminal (exit code 0 = all good)
+stampede events        # the event log
+sudo stampede password # change the admin page password
+stampede config        # the settings in use
+```
+
+## Settings
+
+`/etc/stampede/stampede.toml`. Every option is listed with its default (`stampede config --example`). Unknown names and wrong types are rejected. After editing, run `sudo systemctl restart stampede-agent stampede-web`.
+
+## Working on the page
+
+```bash
+python3 tools/demo.py          # fake Pi with 30 days of made-up history → http://127.0.0.1:8490 (password: demo)
+python3 tools/demo.py --bad    # same, with a stuck NAS share
+python3 -m unittest discover -s tests
+```

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2130">
+<title>Stampede</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<section id="login" class="hidden">
+  <form class="login-box" id="login-form" autocomplete="on">
+    <img src="/logo.svg" alt="">
+    <h1>Stampede</h1>
+    <p id="login-host">NAS server admin</p>
+    <input type="text" name="username" value="admin" autocomplete="username" class="hidden" aria-hidden="true">
+    <input type="password" id="pw" placeholder="Password" autocomplete="current-password" required>
+    <button class="btn primary full" type="submit">Sign in</button>
+    <p class="err" id="login-err"></p>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <aside class="side" id="side">
+    <div class="brand">
+      <img src="/logo.svg" alt="">
+      <div><b>STAMPEDE</b><small id="brand-host">—</small></div>
+    </div>
+    <ul class="nav" id="nav"></ul>
+    <div class="side-foot">
+      <div id="foot-ver">—</div>
+      <button id="logout" type="button">Sign out</button>
+    </div>
+  </aside>
+  <main>
+    <div class="top">
+      <button class="menu-btn" id="menu" type="button" aria-label="Menu">☰</button>
+      <h2 id="title">Overview</h2>
+      <span class="sub" id="updated"></span>
+      <span class="spacer"></span>
+      <span id="range-slot"></span>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
