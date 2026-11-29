@@ -56,7 +56,9 @@ class Agent:
         self._prev_net_t = None
         self._last = {}            # last seen states, for change events
         self._throttle_seen = 0
-        self._probe = probes.StatProbe(cfg["nas"]["mount"])
+        self._probe = probes.StatProbe(cfg["nas"]["mount"], timeout=4.0)
+        self._slow_checks_in_a_row = 0
+        self._last_usage = None
         self._slow: dict = {"tailscale": {"state": "checking"}, "nc_mem": None}
         self._slow_at = 0.0
         self._updates: dict = {}
@@ -205,8 +207,7 @@ class Agent:
         if mnt:
             state, usage = self._probe.check()
             nas.update(mnt)
-            nas["state"] = "mounted" if state == "ok" else "stale" if state == "stale" else "error"
-            nas["usage"] = usage
+            nas["state"], nas["usage"] = self._judge_mount(state, usage)
         else:
             nas["state"] = "not mounted"
         nas["ping_ms"] = probes.ping_ms(n["host"])
@@ -242,6 +243,22 @@ class Agent:
         status["problems"] = health.evaluate(status, cfg["thresholds"])
         status["overall"] = health.overall(status["problems"])
         return status
+
+    STALE_AFTER_CHECKS = 3   # ~15 s of no answer before calling the share stuck
+
+    def _judge_mount(self, state: str, usage: dict | None) -> tuple[str, dict | None]:
+        """One slow answer on a laggy link isn't a stuck share; several in a row is."""
+        if state == "ok":
+            self._slow_checks_in_a_row = 0
+            self._last_usage = usage
+            return "mounted", usage
+        if state == "stale":
+            self._slow_checks_in_a_row += 1
+            if self._slow_checks_in_a_row < self.STALE_AFTER_CHECKS:
+                return "mounted", self._last_usage
+            return "stale", None
+        self._slow_checks_in_a_row = 0
+        return "error", None
 
     def sample_row(self, st: dict) -> dict:
         pi, net, nas, nc = st["pi"], st["network"], st["nas"], st["nextcloud"]

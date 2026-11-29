@@ -440,3 +440,16 @@ class DockerMemory(unittest.TestCase):
     def test_pss_reads_own_process(self):
         from stampede import docker_api
         self.assertGreater(docker_api._pss_kb(str(os.getpid())), 0)
+
+
+class StuckNeedsSeveralMisses(unittest.TestCase):
+    def test_one_slow_answer_is_not_stuck(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = agent.Agent(config.load(os.path.join(d, "x.toml")), store.Store(os.path.join(d, "h.db")))
+            u = {"used": 1}
+            self.assertEqual(a._judge_mount("ok", u), ("mounted", u))
+            self.assertEqual(a._judge_mount("stale", None), ("mounted", u))   # blip
+            self.assertEqual(a._judge_mount("stale", None), ("mounted", u))
+            self.assertEqual(a._judge_mount("stale", None), ("stale", None))  # 3 in a row
+            self.assertEqual(a._judge_mount("ok", u), ("mounted", u))
+            self.assertEqual(a._judge_mount("stale", None), ("mounted", u))   # counter reset
