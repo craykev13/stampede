@@ -130,6 +130,18 @@ def cmd_events(args) -> int:
     return 0
 
 
+def cmd_led_test(args) -> int:
+    r = _ask({"op": "led_test"})
+    if not r.get("ok"):
+        sys.exit(r.get("error", "LED test failed"))
+    print("Watch the LED. It should show, one at a time:")
+    for color in r["order"]:
+        print(f"  {color}", flush=True)
+        time.sleep(r["step"])
+    print("Then it goes back to normal. Wrong color? See the README's LED section.")
+    return 0
+
+
 def cmd_password(args) -> int:
     from stampede.web import hash_password
     if os.geteuid() != 0:
@@ -196,6 +208,7 @@ def main(argv=None) -> int:
     sp.add_argument("-n", type=int, default=30)
     sp.set_defaults(fn=cmd_events)
     sub.add_parser("password", help="set the admin page password").set_defaults(fn=cmd_password)
+    sub.add_parser("led-test", help="cycle the status LED through every color").set_defaults(fn=cmd_led_test)
     sp = sub.add_parser("config", help="print the settings in use")
     sp.add_argument("--example", action="store_true", help="print a full example settings file")
     sp.set_defaults(fn=cmd_config)

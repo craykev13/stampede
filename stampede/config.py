@@ -50,6 +50,20 @@ DEFAULTS: dict = {
         "wifi_bad_dbm": -80,
         "nas_ping_warn_ms": 50.0,
     },
+    "led": {
+        "enabled": False,
+        "red_pin": 17,                   # BCM numbers, not physical pin numbers
+        "green_pin": 27,
+        "blue_pin": 22,
+        "common_anode": False,           # true if the LED's long leg goes to 3.3V
+        "show": "bad",                   # "bad" = only real problems, "warn" = heads-ups too
+        "idle_color": "red",
+        "network": "blue",
+        "nas": "green",
+        "nextcloud": "white",
+        "pi": "yellow",
+        "power": "magenta",
+    },
 }
 
 
@@ -91,6 +105,16 @@ def load(path: str | None = None) -> dict:
         raise ConfigError("web.port must be 1-65535")
     if cfg["history"]["sample_seconds"] < 5:
         raise ConfigError("history.sample_seconds must be at least 5")
+    led = cfg["led"]
+    from stampede.led import COLORS
+    for key in ("idle_color", "network", "nas", "nextcloud", "pi", "power"):
+        if led[key] not in COLORS:
+            raise ConfigError(f"led.{key} must be one of: {', '.join(COLORS)}")
+    if led["show"] not in ("bad", "warn"):
+        raise ConfigError('led.show must be "bad" or "warn"')
+    pins = [led["red_pin"], led["green_pin"], led["blue_pin"]]
+    if len(set(pins)) != 3 or not all(0 <= p <= 27 for p in pins):
+        raise ConfigError("led pins must be three different GPIO numbers from 0 to 27")
     return cfg
 
 

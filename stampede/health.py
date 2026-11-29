@@ -57,9 +57,9 @@ def evaluate(st: dict, th: dict) -> list[dict]:
     thr = pi.get("throttled") or {}
     if thr.get("value") is not None:
         if thr["value"] & 0x1:
-            add("bad", "pi", "Power supply voltage is too low right now")
+            add("bad", "power", "Power supply voltage is too low right now")
         elif thr["value"] & 0x10000:
-            add("warn", "pi", "Power dipped too low at some point since boot")
+            add("warn", "power", "Power dipped too low at some point since boot")
 
     net = st.get("network") or {}
     wifi = net.get("wifi")
@@ -79,7 +79,7 @@ def evaluate(st: dict, th: dict) -> list[dict]:
     boot = st.get("boot") or {}
     # Only nag for the first day after a power cut; the Boot card keeps the full count.
     if boot.get("last_boot_clean") is False and (pi.get("uptime") or 0) < 86400:
-        add("warn", "pi", "Last restart was a power cut, not a clean shutdown")
+        add("warn", "power", "Last restart was a power cut, not a clean shutdown")
 
     out.sort(key=lambda p: ORDER[p["level"]])
     return out

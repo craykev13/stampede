@@ -63,6 +63,10 @@ class Agent:
         self._updates_at = 0.0
         self._updating = threading.Lock()
         self._boot: dict = {}
+        self.led = None
+        if cfg["led"]["enabled"]:
+            from stampede.led import StatusLed
+            self.led = StatusLed(lambda: self.status, cfg["led"])
 
     # ------------------------------------------------------------ boot bookkeeping
 
@@ -334,6 +338,8 @@ class Agent:
     def run(self) -> None:
         every = self.cfg["history"]["sample_seconds"]
         self.note_boot()
+        if self.led:
+            self.led.start()
         self.tick()          # first CPU / network numbers need two readings
         time.sleep(2)
         last_store = 0.0
@@ -379,6 +385,14 @@ class Agent:
                 return {"ok": False, "error": str(e)}
         if what == "action":
             return self.do_action(req)
+        if what == "led_test":
+            if not self.led:
+                return {"ok": False, "error": "the status LED is off: set [led] enabled = true in /etc/stampede/stampede.toml"}
+            if not self.led.is_alive():
+                return {"ok": False, "error": "the status LED couldn't start; check: journalctl -u stampede-agent | grep LED"}
+            from stampede.led import TEST_ORDER, TEST_STEP
+            self.led.request_test()
+            return {"ok": True, "order": TEST_ORDER, "step": TEST_STEP}
         return {"ok": False, "error": "unknown request"}
 
     def do_action(self, req: dict) -> dict:
@@ -491,6 +505,8 @@ def serve(cfg: dict) -> None:
     def on_term(*_):
         agent.mark_clean_stop()
         agent.stop.set()
+        if agent.led:
+            agent.led.request_stop()
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, on_term)
@@ -498,6 +514,8 @@ def serve(cfg: dict) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("agent listening on %s", path)
     agent.run()
+    if agent.led:
+        agent.led.join(timeout=3)   # it switches the LED off on the way out
     server.server_close()
 
 
