@@ -139,15 +139,17 @@ function lineChart(opts) {
     else if (opts.min === undefined) lo = Math.min(lo - (hi - lo) * 0.1, hi - 1);
     const ticks = niceTicks(lo, hi);
     lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
-    const L = 44, R = 6, T = 6, B = 18;
+    const L = 52, R = 6, T = 6, B = 18;
     const t0 = opts.start ?? t[0], t1 = opts.end ?? t[t.length - 1];
     const X = v => L + (W - L - R) * ((v - t0) / Math.max(1, t1 - t0));
     const Y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo || 1));
     const f = opts.fmt || (v => v);
-    for (const v of ticks) {
+    let labels = ticks.map(v => String(f(v, true)));
+    if (new Set(labels).size < labels.length) labels = ticks.map(v => String(f(v, false)));
+    ticks.forEach((v, i) => {
       svg.appendChild(s("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: "grid-l" }));
-      svg.appendChild(s("text", { x: L - 6, y: Y(v) + 3, "text-anchor": "end", class: "ax" }, f(v, true)));
-    }
+      svg.appendChild(s("text", { x: L - 6, y: Y(v) + 3, "text-anchor": "end", class: "ax" }, labels[i]));
+    });
     const span = t1 - t0;
     for (let i = 0; i <= 3; i++) {
       const tv = t0 + span * (i / 3);
@@ -350,7 +352,7 @@ function overviewCards(st) {
     kv([["CPU", fmt.num(pi.cpu, 0, "%")], ["Memory", `${fmt.num((pi.mem || {}).percent, 0, "%")} of ${fmt.bytes((pi.mem || {}).total, 0)}`],
       ["SSD", `${fmt.num((pi.disk || {}).percent, 0, "%")} used`],
       ["Up for", boot.last_boot_clean === false ? h("span", { class: "warn-t" }, `${fmt.dur(pi.uptime)} (after power cut)`) : fmt.dur(pi.uptime)]]));
-  return [banner, h("div", { class: "grid" }, netCard, nasCard, ncCard, piCard)];
+  return [banner, h("div", { class: "grid overview" }, netCard, nasCard, ncCard, piCard)];
 }
 function overviewCharts(H) {
   const S = H.series;
@@ -503,15 +505,16 @@ function dockerPage(st) {
   if (state.containers.error) return card("Containers", null, h("div", { class: "bad-t" }, state.containers.error));
   const rows = state.containers.map(c => {
     const running = c.state === "running";
-    const btns = A.docker ? h("div", { class: "btns", }, running
+    const btns = A.docker ? h("div", { class: "btns" }, running
       ? [h("button", { class: "btn small", type: "button", onclick: () => confirmBox({ title: `Restart ${c.name}?`, text: "It will be briefly offline.", button: "Restart", onOk: () => act("restart", c.name) }) }, "Restart"),
          h("button", { class: "btn small danger", type: "button", onclick: () => confirmBox({ title: `Stop ${c.name}?`, text: "It stays off until you start it again.", button: "Stop", danger: true, onOk: () => act("stop", c.name) }) }, "Stop")]
       : h("button", { class: "btn small primary", type: "button", onclick: () => act("start", c.name) }, "Start")) : null;
-    return h("tr", {}, h("td", {}, h("b", {}, c.name), h("div", { class: "muted" }, c.status)),
-      h("td", {}, pill(running ? "ok" : "bad", c.state)), h("td", {}, c.image), h("td", {}, c.ports.join(", ") || "—"), h("td", {}, btns));
+    return h("div", { class: "ctr" },
+      h("div", { class: "ctr-head" }, h("b", {}, c.name), pill(running ? "ok" : "bad", c.state)),
+      kv([["Image", c.image], ["Ports", c.ports.join(", ") || "none"], ["Status", c.status]]), btns);
   });
   return card("Containers", h("button", { class: "btn small", type: "button", onclick: loadContainers }, "Refresh"),
-    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Name", "State", "Image", "Ports", ""].map(x => h("th", {}, x)))), h("tbody", {}, rows))));
+    rows.length ? rows : h("div", { class: "muted" }, "No containers."));
 }
 
 // ---- Events

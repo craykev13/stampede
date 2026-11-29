@@ -79,7 +79,7 @@ class Agent:
         if last != boot_id:
             if last is None:
                 clean = None
-                self.store.add_event("boot", "info", "Stampede started for the first time")
+                self.store.add_event("first_run", "info", "Stampede started for the first time")
             elif marked == last:
                 clean = True
                 self.store.add_event("boot", "info", "Pi started after a clean shutdown")

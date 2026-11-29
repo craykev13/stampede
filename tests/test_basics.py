@@ -418,3 +418,25 @@ class AgentRequests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DockerMemory(unittest.TestCase):
+    def test_falls_back_to_processes_when_cgroup_memory_is_off(self):
+        from stampede import docker_api
+        replies = {
+            "stats": {"memory_stats": {}},
+            "top": {"Titles": ["UID", "PID", "CMD"], "Processes": [["33", "101", "apache2"], ["33", "102", "apache2"]]},
+        }
+        with mock.patch.object(docker_api, "_call", side_effect=lambda m, p, timeout=0: replies["top" if "/top" in p else "stats"]), \
+             mock.patch.object(docker_api, "_pss_kb", side_effect=lambda pid: {"101": 1000, "102": 500}[pid]):
+            self.assertEqual(docker_api.memory_usage("nextcloud"), 1500 * 1024)
+
+    def test_uses_docker_numbers_when_present(self):
+        from stampede import docker_api
+        stats = {"memory_stats": {"usage": 5000, "stats": {"inactive_file": 1000}}}
+        with mock.patch.object(docker_api, "_call", return_value=stats):
+            self.assertEqual(docker_api.memory_usage("nextcloud"), 4000)
+
+    def test_pss_reads_own_process(self):
+        from stampede import docker_api
+        self.assertGreater(docker_api._pss_kb(str(os.getpid())), 0)
