@@ -134,7 +134,11 @@ function lineChart(opts) {
       return;
     }
     let lo = opts.min ?? Math.min(...all), hi = opts.max ?? Math.max(...all);
-    if (opts.min === undefined && opts.max === undefined) { const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad; }
+    if (opts.min === undefined && opts.max === undefined) {
+      const flat = hi - lo <= Math.abs(hi) * 0.002;
+      const pad = flat ? (Math.abs(hi) * 0.01 || 1) : (hi - lo) * 0.1;
+      lo -= pad; hi += pad;
+    }
     else if (opts.max === undefined) hi = Math.max(hi * 1.1, lo + 1);
     else if (opts.min === undefined) lo = Math.min(lo - (hi - lo) * 0.1, hi - 1);
     const ticks = niceTicks(lo, hi);
@@ -262,7 +266,7 @@ function ncLevel(nc) {
   return "ok";
 }
 function areaLevel(st, area) {
-  const ps = (st.problems || []).filter(p => p.area === area);
+  const ps = (st.problems || []).filter(p => p.area === area || (area === "pi" && p.area === "power"));
   return ps.some(p => p.level === "bad") ? "bad" : ps.length ? "warn" : "ok";
 }
 
@@ -423,7 +427,7 @@ function nasCharts(H) {
     h("div", { class: "card" },
       h("h3", {}, "LinkStation answering", h("span", { class: "right" }, upPercent(S.nas_up))), upStrip(S.t, S.nas_up, H.start, H.end),
       h("h3", { class: "pad-top" }, "Share mounted", h("span", { class: "right" }, upPercent(S.nas_mounted))), upStrip(S.t, S.nas_mounted, H.start, H.end)),
-    chartCard("Space used", lineChart({ ...base(H), series: [{ v: S.nas_used, color: C.a, label: "Used" }], fmt: (v, ax) => fmt.bytes(v, ax ? 0 : 2) })));
+    chartCard("Space used", lineChart({ ...base(H), series: [{ v: S.nas_used, color: C.a, label: "Used" }], fmt: (v, ax) => fmt.bytes(v, ax ? 1 : 2) })));
 }
 
 // ---- Nextcloud

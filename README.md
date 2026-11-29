@@ -48,11 +48,55 @@ sudo python3 install.py --uninstall --purge
 
 Updating: `git pull && sudo python3 install.py` (your settings are kept).
 
+## Status LED (optional)
+
+One RGB LED that replaces a plain power LED:
+
+| LED | Meaning |
+|---|---|
+| solid red | all good |
+| red ↔ **blue** | network (WiFi down or very weak, Tailscale) |
+| red ↔ **green** | NAS share / LinkStation |
+| red ↔ **white** | Nextcloud |
+| red ↔ **yellow** | Pi too hot, SSD or memory full |
+| red ↔ **magenta** | power (under-voltage, or the last restart was a power cut) |
+| slow red blink | Stampede isn't getting fresh readings |
+| off | Pi is off, or still booting |
+
+Three quick flashes mean a real problem. Several problems play one after another, with a solid-red pause between rounds. By default it only flashes for real problems; set `show = "warn"` to include heads-ups too, like weak WiFi or an available update.
+
+**Wiring** (common-cathode RGB LED, one resistor per color leg):
+
+```
+physical pin  9  GND      ── LED longest leg (common)
+physical pin 11  GPIO 17  ── 220 Ω ── red leg
+physical pin 13  GPIO 27  ── 100 Ω ── green leg
+physical pin 15  GPIO 22  ── 100 Ω ── blue leg
+```
+
+Those four pins sit next to each other in the same row. On an Argon ONE, keep off GPIO 2, 3 and 4 (fan and power button).
+If your LED is **common anode** (longest leg to 3.3 V, physical pin 1), set `common_anode = true`.
+
+Then add this to `/etc/stampede/stampede.toml`:
+
+```toml
+[led]
+enabled = true
+```
+
+```bash
+sudo systemctl restart stampede-agent
+stampede led-test      # cycles red, green, blue, yellow, cyan, magenta, white, off
+```
+
+If the colors come out swapped, swap the pin numbers in `[led]`. If it's lit when it should be off, flip `common_anode`. Colors and pins are all settings (`stampede config --example`).
+
 ## Command line
 
 ```bash
 stampede status        # the whole picture in the terminal (exit code 0 = all good)
 stampede events        # the event log
+stampede led-test      # cycle the status LED through every color
 sudo stampede password # change the admin page password
 stampede config        # the settings in use
 ```
