@@ -1,4 +1,4 @@
-"""A small terminal progress display: a bison running down a dusty trail.
+"""A small terminal progress display
 
     with Progress("Preparing for upgrade", total=3) as p:
         p.step("Stopping Nextcloud")
@@ -10,7 +10,7 @@
 On a terminal it redraws one line in place (\\r) about ten times a second:
 
     ✔ Stopping Nextcloud                       9.8s
-    [·········🦬              ] 2/3  Unmounting the NAS share  ⠼ 3s
+    [·········💠              ] 2/3  Unmounting the NAS share  ⠼ 3s
 
 Anywhere else (a log, a pipe, systemd) it just prints one plain line per step.
 Steps of unknown length still creep forward a little, so it never looks frozen.
@@ -118,7 +118,7 @@ class Progress:
             self.out.write("\033[?25h")    # cursor back
         took = _fmt_secs(time.monotonic() - self.t_start)
         if not self.failed:
-            herd = "🦬 " if self.utf else ""
+            herd = "💠 " if self.utf else ""
             self._print(f"  {herd}{self._c('Done', '32')} in {took}")
         self.out.flush()
         return False
@@ -165,7 +165,7 @@ class Progress:
         if self.utf:
             trail = self._c("·" * pos, "33")
             # the bison takes 2 columns; the trail ahead is blank
-            bar = f"[{trail}🦬{' ' * (width - 1 - pos)}]"
+            bar = f"[{trail}💠{' ' * (width - 1 - pos)}]"
             spin = SPIN[self._frame % len(SPIN)]
         else:
             bar = "[" + "=" * pos + ">" + " " * (width - 1 - pos) + "]"
