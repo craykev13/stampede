@@ -48,6 +48,27 @@ sudo python3 install.py --uninstall --purge
 
 Updating: `git pull && sudo python3 install.py` (your settings are kept).
 
+## Maintenance mode
+
+For upgrades that restart NetworkManager (see [raspberrypi/trixie-feedback#137](https://github.com/raspberrypi/trixie-feedback/issues/137): restarting it with a CIFS share mounted over WiFi can freeze the Pi), take the share down first:
+
+```bash
+stampede nas prepare      # stop Nextcloud, then unmount the share (normal unmount)
+sudo apt full-upgrade
+stampede nas online       # mount, check it answers, start Nextcloud, wait for its page
+                          # (or just reboot: a reboot ends maintenance mode on its own)
+stampede nas detach       # emergency: lazy-unmount a stuck/unreachable share, Nextcloud untouched
+stampede nas              # show the current state
+```
+
+The same buttons are on the NAS page (Maintenance card, and Emergency detach in its danger zone).
+
+- While maintenance is on, the share being gone and Nextcloud being stopped don't raise alarms. The LED shows slow red ↔ cyan and the graphs show "no data" instead of "down".
+- If stopping Nextcloud fails, nothing is unmounted. If the unmount fails (busy, timeout), Nextcloud is started again and you're told what's holding the share.
+- If mounting fails on the way back, Nextcloud stays stopped and maintenance stays on.
+- It survives an agent restart. A reboot ends it, because fstab and Docker bring everything back at boot.
+- After 3 hours (`[thresholds] maintenance_nag_hours`) it reminds you it's still on. Turn the whole feature off with `[actions] maintenance = false`.
+
 ## Status LED (optional)
 
 One RGB LED that replaces a plain power LED:
@@ -60,6 +81,7 @@ One RGB LED that replaces a plain power LED:
 | red ↔ **white** | Nextcloud |
 | red ↔ **yellow** | Pi too hot, SSD or memory full |
 | red ↔ **magenta** | power (under-voltage, or the last restart was a power cut) |
+| slow red ↔ **cyan** | maintenance mode is on (shown even with `show = "bad"`, so you don't forget it) |
 | slow red blink | Stampede isn't getting fresh readings |
 | off | Pi is off, or still booting |
 
@@ -93,10 +115,16 @@ If the colors come out swapped, swap the pin numbers in `[led]`. If it's lit whe
 
 ## Command line
 
+Anything that takes a while (installing, maintenance steps, the LED test) shows a progress bar: a bison running down a dusty trail, with each finished step ticked off and timed. In logs or pipes it falls back to plain lines. Set `STAMPEDE_ASCII=1` if your terminal can't show the emoji.
+
+![progress bar](docs/progress.gif)
+
+
 ```bash
 stampede status        # the whole picture in the terminal (exit code 0 = all good)
 stampede events        # the event log
 stampede led-test      # cycle the status LED through every color
+stampede nas prepare   # before risky upgrades (see Maintenance mode); online / detach to undo
 sudo stampede password # change the admin page password
 stampede config        # the settings in use
 ```

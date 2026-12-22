@@ -38,6 +38,10 @@ raise SystemExit(main())
 """
 
 DRY = False
+P = None          # the progress display while steps run
+
+sys.path.insert(0, HERE)
+from stampede.progress import Progress  # noqa: E402  (stdlib only, ships in this repo)
 
 
 def say(msg: str = "") -> None:
@@ -45,7 +49,9 @@ def say(msg: str = "") -> None:
 
 
 def step(msg: str) -> None:
-    say(("  [dry run] " if DRY else "  → ") + msg)
+    """One low-level action. Shown in a dry run; in a real run only failures are shown."""
+    if DRY:
+        (P.note if P else say)("would: " + msg)
 
 
 def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess | None:
@@ -73,6 +79,21 @@ def write(path: str, text: str, mode: int = 0o644) -> None:
         f.write(text)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def agent_answers(within: float = 25.0) -> bool:
+    """True once the freshly started agent answers a status request."""
+    from stampede import agent
+    import time
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        try:
+            if agent.ask({"op": "status"}, timeout=3).get("ok"):
+                return True
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+    return False
 
 
 # ---------------------------------------------------------------- detection
@@ -155,51 +176,60 @@ def install(args) -> None:
             sys.exit("Port must be a number.")
     else:
         say(f"Keeping your settings in {CONF}")
-    say("\nInstalling:")
+    say("")
 
-    # user + group the admin page runs as
-    if subprocess.run(["id", USER], capture_output=True).returncode != 0:
-        run(["useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent",
-             "--shell", "/usr/sbin/nologin", USER])
-    sudo_user = os.environ.get("SUDO_USER")
-    if sudo_user and sudo_user != "root":
-        run(["usermod", "-aG", USER, sudo_user])  # lets `stampede status` work without sudo
+    global P
+    title = "Installing Stampede" + (" (dry run, nothing is changed)" if DRY else "")
+    with Progress(title, total=6) as P:
+        P.step("Creating the stampede user")
+        if subprocess.run(["id", USER], capture_output=True).returncode != 0:
+            run(["useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent",
+                 "--shell", "/usr/sbin/nologin", USER])
+        sudo_user = os.environ.get("SUDO_USER")
+        if sudo_user and sudo_user != "root":
+            run(["usermod", "-aG", USER, sudo_user])  # lets `stampede status` work without sudo
 
-    # program files
-    step(f"copy program to {APP_DIR}")
-    if not DRY:
-        tmp = APP_DIR + ".new"
-        shutil.rmtree(tmp, ignore_errors=True)
-        os.makedirs(tmp)
-        shutil.copytree(os.path.join(HERE, "stampede"), os.path.join(tmp, "stampede"),
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        shutil.rmtree(APP_DIR, ignore_errors=True)
-        os.rename(tmp, APP_DIR)
-        subprocess.run(["chmod", "-R", "go-w,a+rX", APP_DIR], check=True)
-    write(BIN, WRAPPER, 0o755)
-
-    # settings
-    if fresh:
-        sys.path.insert(0, HERE)
-        from stampede.config import render_example
-        text = render_example()
-        text = text.replace('host = "192.168.8.140"', f"host = {toml_str(host)}", 1)
-        text = text.replace('mount = "/mnt/nas_photos"', f"mount = {toml_str(mount)}", 1)
-        text = text.replace('container = "nextcloud"', f"container = {toml_str(name)}", 1)
-        text = text.replace('url = "http://127.0.0.1:8080"', f"url = {toml_str(url)}", 1)
-        text = text.replace("port = 8490", f"port = {int(port)}", 1)
-        write(CONF, text, 0o644)
+        P.step("Copying the program")
+        step(f"copy program to {APP_DIR}")
         if not DRY:
-            os.chmod(ETC, 0o755)
+            tmp = APP_DIR + ".new"
+            shutil.rmtree(tmp, ignore_errors=True)
+            os.makedirs(tmp)
+            shutil.copytree(os.path.join(HERE, "stampede"), os.path.join(tmp, "stampede"),
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            shutil.rmtree(APP_DIR, ignore_errors=True)
+            os.rename(tmp, APP_DIR)
+            subprocess.run(["chmod", "-R", "go-w,a+rX", APP_DIR], check=True)
+        write(BIN, WRAPPER, 0o755)
 
-    # services
-    for u in UNITS:
-        step(f"install {UNIT_DIR}/{u}")
-        if not DRY:
-            shutil.copy(os.path.join(HERE, "systemd", u), os.path.join(UNIT_DIR, u))
-    run(["systemctl", "daemon-reload"])
-    run(["systemctl", "enable", *UNITS])
-    run(["systemctl", "restart", *UNITS])
+        P.step("Writing settings" if fresh else "Keeping your settings")
+        if fresh:
+            from stampede.config import render_example
+            text = render_example()
+            text = text.replace('host = "192.168.8.140"', f"host = {toml_str(host)}", 1)
+            text = text.replace('mount = "/mnt/nas_photos"', f"mount = {toml_str(mount)}", 1)
+            text = text.replace('container = "nextcloud"', f"container = {toml_str(name)}", 1)
+            text = text.replace('url = "http://127.0.0.1:8080"', f"url = {toml_str(url)}", 1)
+            text = text.replace("port = 8490", f"port = {int(port)}", 1)
+            write(CONF, text, 0o644)
+            if not DRY:
+                os.chmod(ETC, 0o755)
+
+        P.step("Installing the services")
+        for u in UNITS:
+            step(f"install {UNIT_DIR}/{u}")
+            if not DRY:
+                shutil.copy(os.path.join(HERE, "systemd", u), os.path.join(UNIT_DIR, u))
+        run(["systemctl", "daemon-reload"])
+        run(["systemctl", "enable", *UNITS])
+
+        P.step("Starting Stampede")
+        run(["systemctl", "restart", *UNITS])
+
+        P.step("Checking that it answers")
+        if not DRY and not agent_answers():
+            P.note("The agent didn't answer within 25 s. Check: systemctl status stampede-agent")
+    P = None
 
     # password
     pw_file = f"{ETC}/web.pass"
@@ -210,7 +240,7 @@ def install(args) -> None:
         else:
             say(f"  (not a terminal) run later: sudo stampede password")
 
-    say("\nDone! 🦬")
+    say("")
     try:
         import tomllib
         port = tomllib.load(open(CONF, "rb"))["web"]["port"] if not DRY else 8490
@@ -229,36 +259,41 @@ def install(args) -> None:
 
 
 def uninstall(args) -> None:
+    global P
     if os.geteuid() != 0 and not DRY:
         sys.exit("Run with sudo.")
-    say("\nRemoving Stampede:")
-    run(["systemctl", "disable", "--now", *UNITS], check=False)
-    for u in UNITS:
-        p = os.path.join(UNIT_DIR, u)
-        if os.path.exists(p):
-            step(f"remove {p}")
-            if not DRY:
-                os.remove(p)
-    run(["systemctl", "daemon-reload"], check=False)
-    for p in (BIN,):
-        if os.path.exists(p):
-            step(f"remove {p}")
-            if not DRY:
-                os.remove(p)
-    if os.path.exists(APP_DIR):
-        step(f"remove {APP_DIR}")
-        if not DRY:
-            shutil.rmtree(APP_DIR)
-    if args.purge:
-        for p in (ETC, STATE):
+    say("")
+    with Progress("Removing Stampede" + (" (dry run)" if DRY else ""), total=4 if args.purge else 3) as P:
+        P.step("Stopping the services")
+        run(["systemctl", "disable", "--now", *UNITS], check=False)
+
+        P.step("Removing the service files")
+        for u in UNITS:
+            p = os.path.join(UNIT_DIR, u)
             if os.path.exists(p):
                 step(f"remove {p}")
                 if not DRY:
-                    shutil.rmtree(p)
-        run(["userdel", USER], check=False)
-    else:
-        say(f"  kept {ETC} (settings, password) and {STATE} (history). Add --purge to remove them.")
-    say("Done.")
+                    os.remove(p)
+        run(["systemctl", "daemon-reload"], check=False)
+
+        P.step("Removing the program")
+        for p in (BIN, APP_DIR):
+            if os.path.exists(p):
+                step(f"remove {p}")
+                if not DRY:
+                    shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+
+        if args.purge:
+            P.step("Removing settings and history")
+            for p in (ETC, STATE):
+                if os.path.exists(p):
+                    step(f"remove {p}")
+                    if not DRY:
+                        shutil.rmtree(p)
+            run(["userdel", USER], check=False)
+    P = None
+    if not args.purge:
+        say(f"Kept {ETC} (settings, password) and {STATE} (history). Add --purge to remove them.")
 
 
 def main() -> None:
@@ -273,7 +308,7 @@ def main() -> None:
     try:
         uninstall(args) if args.uninstall else install(args)
     except subprocess.CalledProcessError as e:
-        sys.exit(f"Failed: {' '.join(e.cmd)}\n{e.stderr or e.stdout}")
+        sys.exit(f"\nFailed: {' '.join(e.cmd)}\n{(e.stderr or e.stdout or '').strip()}")
 
 
 if __name__ == "__main__":

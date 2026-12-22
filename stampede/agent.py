@@ -19,6 +19,7 @@ import threading
 import time
 
 from stampede import __version__, config, docker_api, health, probes
+from stampede.maintenance import Busy, Maintenance
 from stampede.store import Store
 
 log = logging.getLogger("stampede.agent")
@@ -65,6 +66,7 @@ class Agent:
         self._updates_at = 0.0
         self._updating = threading.Lock()
         self._boot: dict = {}
+        self.maint = Maintenance(cfg, store)
         self.led = None
         if cfg["led"]["enabled"]:
             from stampede.led import StatusLed
@@ -239,8 +241,9 @@ class Agent:
             "nextcloud": nc,
             "boot": self.boot_info(int(now)),
             "actions": dict(cfg["actions"]),
+            "maintenance": self.maint.public(),
         }
-        status["problems"] = health.evaluate(status, cfg["thresholds"])
+        status["problems"] = health.evaluate(status, cfg["thresholds"], now=now)
         status["overall"] = health.overall(status["problems"])
         return status
 
@@ -273,9 +276,10 @@ class Agent:
             "rx_bps": net.get("rx_bps"), "tx_bps": net.get("tx_bps"),
             "nas_ms": nas.get("ping_ms"),
             "nas_up": 1.0 if nas.get("reachable") else 0.0,
-            "nas_mounted": 1.0 if nas.get("state") == "mounted" else 0.0,
+            # in maintenance the share and Nextcloud are down on purpose: record "no data", not "down"
+            "nas_mounted": None if st.get("maintenance") else 1.0 if nas.get("state") == "mounted" else 0.0,
             "nas_used": (nas.get("usage") or {}).get("used"),
-            "nc_up": 1.0 if (nc.get("http") or {}).get("answering") else 0.0,
+            "nc_up": None if st.get("maintenance") else 1.0 if (nc.get("http") or {}).get("answering") else 0.0,
             "nc_ms": (nc.get("http") or {}).get("ms"),
             "nc_mem": nc.get("mem"),
         }
@@ -317,6 +321,8 @@ class Agent:
                 level, text = ("ok" if val == "connected" else "warn"), f"Tailscale is now {val}"
             else:
                 level, text = msgs.get((key, val), ("info", f"{key} is now {val}"))
+            if st.get("maintenance") and level == "bad" and key in ("nas_mount", "nc_container", "nc_http"):
+                level, text = "info", text + " (maintenance)"
             self.store.add_event(key.split("_")[0], level, text, ts=st["ts"])
         thr = (st["pi"]["throttled"] or {}).get("value") or 0
         new = (thr & 0xF0000) & ~self._throttle_seen
@@ -355,6 +361,7 @@ class Agent:
     def run(self) -> None:
         every = self.cfg["history"]["sample_seconds"]
         self.note_boot()
+        self.maint.check_boot()
         if self.led:
             self.led.start()
         self.tick()          # first CPU / network numbers need two readings
@@ -412,8 +419,9 @@ class Agent:
             return {"ok": True, "order": TEST_ORDER, "step": TEST_STEP}
         return {"ok": False, "error": "unknown request"}
 
-    def do_action(self, req: dict) -> dict:
+    def do_action(self, req: dict, report=None) -> dict:
         act = req.get("action")
+        report = report or (lambda *a: None)
         allowed = self.cfg["actions"]
         who = str(req.get("who", "admin page"))[:40]
 
@@ -437,6 +445,14 @@ class Agent:
             if not allowed["remount"]:
                 return {"ok": False, "error": "remount is turned off in settings"}
             return self.remount(who)
+
+        if act in ("prepare", "online", "detach"):
+            if not allowed["maintenance"]:
+                return {"ok": False, "error": "maintenance actions are turned off in settings"}
+            try:
+                return getattr(self.maint, act)(who, report)
+            except Busy as e:
+                return {"ok": False, "error": str(e)}
 
         if act == "check_updates":
             threading.Thread(target=self.check_updates, daemon=True).start()
@@ -485,7 +501,14 @@ class _Handler(socketserver.StreamRequestHandler):
             req = json.loads(line)
             if not isinstance(req, dict):
                 raise ValueError
-            resp = self.server.agent.handle(req)
+            if req.get("stream") and req.get("op") == "action":
+                def report(label, step, total):
+                    line = {"progress": label, "step": step, "of": total}
+                    self.wfile.write(json.dumps(line).encode() + b"\n")
+                    self.wfile.flush()
+                resp = self.server.agent.do_action(req, report)
+            else:
+                resp = self.server.agent.handle(req)
         except ValueError:
             resp = {"ok": False, "error": "bad request"}
         except Exception as e:  # never let one bad request kill the agent
@@ -536,17 +559,26 @@ def serve(cfg: dict) -> None:
     server.server_close()
 
 
-def ask(req: dict, timeout: float = 130) -> dict:
-    """Send one request to the agent (used by the web page and the CLI)."""
+def ask(req: dict, timeout: float = 130, on_progress=None) -> dict:
+    """Send one request to the agent (used by the web page and the CLI).
+
+    With on_progress, the agent streams {"progress": ...} lines while it works; each one is
+    handed to on_progress(label, step, total) and the last line is the answer."""
     path = os.path.join(config.RUN_DIR, SOCKET_NAME)
+    if on_progress:
+        req = dict(req, stream=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
         s.sendall(json.dumps(req).encode() + b"\n")
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-    return json.loads(buf)
+        f = s.makefile("rb")
+        while True:
+            line = f.readline()
+            if not line:
+                raise ValueError("agent closed the connection")
+            msg = json.loads(line)
+            if "progress" in msg and "ok" not in msg:
+                if on_progress:
+                    on_progress(msg["progress"], msg.get("step", 0), msg.get("of", 0))
+                continue
+            return msg

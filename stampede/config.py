@@ -38,6 +38,7 @@ DEFAULTS: dict = {
         "docker": True,                  # start / stop / restart containers
         "remount": True,
         "reboot": True,
+        "maintenance": True,             # prepare for upgrade / bring back online / emergency detach
     },
     "thresholds": {
         "temp_warn": 70.0,
@@ -49,6 +50,7 @@ DEFAULTS: dict = {
         "wifi_warn_dbm": -70,
         "wifi_bad_dbm": -80,
         "nas_ping_warn_ms": 50.0,
+        "maintenance_nag_hours": 3.0,    # remind you if maintenance mode is left on this long
     },
     "led": {
         "enabled": False,
@@ -63,6 +65,7 @@ DEFAULTS: dict = {
         "nextcloud": "white",
         "pi": "yellow",
         "power": "magenta",
+        "maintenance": "cyan",
     },
 }
 
@@ -107,7 +110,7 @@ def load(path: str | None = None) -> dict:
         raise ConfigError("history.sample_seconds must be at least 5")
     led = cfg["led"]
     from stampede.led import COLORS
-    for key in ("idle_color", "network", "nas", "nextcloud", "pi", "power"):
+    for key in ("idle_color", "network", "nas", "nextcloud", "pi", "power", "maintenance"):
         if led[key] not in COLORS:
             raise ConfigError(f"led.{key} must be one of: {', '.join(COLORS)}")
     if led["show"] not in ("bad", "warn"):

@@ -6,6 +6,7 @@
     red ↔ white          Nextcloud
     red ↔ yellow         Pi (heat, SSD or memory full)
     red ↔ magenta        power (under-voltage, last start was a power cut)
+    red ↔ cyan (slow)    maintenance mode is on (always shown, so you don't forget it)
     slow red blink       Stampede itself isn't getting fresh readings
 
 Fast flashes (3 quick ones) mean "bad", slow ones mean "warn". Several problems play one
@@ -32,7 +33,7 @@ COLORS = {
     "off": (0, 0, 0), "red": (1, 0, 0), "green": (0, 1, 0), "blue": (0, 0, 1),
     "yellow": (1, 1, 0), "cyan": (0, 1, 1), "magenta": (1, 0, 1), "white": (1, 1, 1),
 }
-AREAS = ("network", "nas", "nextcloud", "pi", "power")
+AREAS = ("network", "nas", "nextcloud", "pi", "power", "maintenance")
 TEST_ORDER = ["red", "green", "blue", "yellow", "cyan", "magenta", "white", "off"]
 TEST_STEP = 1.5
 STALE_AFTER = 45  # seconds without a fresh reading
@@ -49,7 +50,7 @@ def pattern(status: dict | None, cfg: dict, now: float | None = None) -> list[tu
     levels = ("bad",) if cfg["show"] == "bad" else ("bad", "warn")
     seen: dict[str, str] = {}
     for p in status.get("problems") or []:      # already sorted worst first
-        if p["level"] in levels and p["area"] in AREAS:
+        if p["area"] in AREAS and (p["level"] in levels or p["area"] == "maintenance"):
             seen.setdefault(p["area"], p["level"])
     if not seen:
         return [(base, 2.0)]

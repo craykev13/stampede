@@ -257,8 +257,9 @@ function legend(items) {
 }
 const C = { a: "var(--c1)", b: "var(--c2)", c: "var(--c3)", d: "var(--c4)", warn: "var(--warn)", bad: "var(--bad)" };
 
-function nasLevel(n) { return n.state === "mounted" ? "ok" : "bad"; }
-function ncLevel(nc) {
+function nasLevel(n, st) { return st && st.maintenance ? "maint" : n.state === "mounted" ? "ok" : "bad"; }
+function ncLevel(nc, st) {
+  if (st && st.maintenance) return "maint";
   const c = (nc.container || {}).state;
   if (c !== "running") return "bad";
   if (!(nc.http || {}).answering) return "bad";
@@ -267,7 +268,29 @@ function ncLevel(nc) {
 }
 function areaLevel(st, area) {
   const ps = (st.problems || []).filter(p => p.area === area || (area === "pi" && p.area === "power"));
-  return ps.some(p => p.level === "bad") ? "bad" : ps.length ? "warn" : "ok";
+  if (ps.some(p => p.level === "bad")) return "bad";
+  if (ps.length) return "warn";
+  if ((area === "nas" || area === "nextcloud") && st.maintenance) return "maint";
+  return "ok";
+}
+const MAINT_KIND = { upgrade: "before an upgrade", emergency: "after an emergency detach" };
+
+/** Buttons for slow actions: show what's happening while the agent works. */
+function slowButton(label, cls, workingText, action, confirmOpts) {
+  const b = h("button", { class: "btn " + cls, type: "button" }, label);
+  const go = async () => {
+    b.disabled = true;
+    b.replaceChildren(h("span", { class: "spin" }), workingText);
+    await act(action);
+    b.disabled = false;
+    b.replaceChildren(label);
+  };
+  // close the confirmation right away; the button itself shows the progress
+  b.addEventListener("click", () => confirmOpts ? confirmBox({ ...confirmOpts, onOk: () => { go(); } }) : go());
+  return b;
+}
+function onlineButton(small) {
+  return slowButton("Bring back online", "primary" + (small ? " small" : ""), "Mounting, starting Nextcloud… (up to 2 min)", "online");
 }
 
 // ------------------------------------------------------------------ action helpers
@@ -318,13 +341,18 @@ const PAGES = [
 
 // ---- Overview
 function overviewCards(st) {
-  const lvl = st.overall, probs = st.problems || [];
+  const probs = st.problems || [];
+  const onlyMaint = probs.length && probs.every(p => p.area === "maintenance");
+  const lvl = onlyMaint ? "maint" : st.overall;
   const head = { ok: ["🦬", "All quiet on the range", "The herd is calm. Everything is running."],
+    maint: ["🛠️", "Maintenance mode", "Nextcloud and the share are down on purpose. Everything else is fine."],
     warn: ["⚠️", "Heads up", "A few things are worth a look."],
     bad: ["🚨", "Something needs attention", "Your NAS isn't fully working right now."] }[lvl];
   const banner = h("div", { class: "banner " + lvl }, h("span", { class: "ico" }, head[0]),
     h("div", {}, h("h3", {}, head[1]), h("div", { class: "muted" }, head[2]),
-      probs.length ? h("ul", {}, probs.map(p => h("li", {}, dot(p.level), p.text))) : null));
+      probs.length ? h("ul", {}, probs.map(p => p.area === "maintenance"
+        ? h("li", {}, dot("maint"), p.text, (st.actions || {}).maintenance ? onlineButton(true) : null)
+        : h("li", {}, dot(p.level), p.text))) : null));
 
   const net = st.network || {}, wifi = net.wifi, nas = st.nas || {}, nc = st.nextcloud || {}, pi = st.pi || {}, boot = st.boot || {};
   const ts = net.tailscale || {};
@@ -340,14 +368,16 @@ function overviewCards(st) {
       kv([["Interface", net.iface || "—"], ["Tailscale", ts.state || "—"]]));
   }
   const u = nas.usage;
-  const nasCard = card("NAS share", pill(nasLevel(nas), nas.state),
-    u ? big(fmt.bytes(u.free), "free") : big(nas.state === "stale" ? "Stuck" : "Offline", null, "bad"),
+  const nasCard = card("NAS share", pill(nasLevel(nas, st), st.maintenance ? "maintenance" : nas.state),
+    u ? big(fmt.bytes(u.free), "free")
+      : st.maintenance ? big("Unmounted", null, "maint")
+      : big(nas.state === "stale" ? "Stuck" : "Offline", null, "bad"),
     u ? meter(u.percent, level(u.percent, 80, 90)) : null,
     kv([["Used", u ? `${fmt.bytes(u.used)} (${fmt.num(u.percent, 0, "%")})` : "—"],
       ["LinkStation", nas.reachable ? h("span", { class: "ok-t" }, nas.ping_ms !== null && nas.ping_ms !== undefined ? fmt.num(nas.ping_ms, 1, " ms") : "answering") : h("span", { class: "bad-t" }, "not answering")]]));
   const http = nc.http || {}, cont = nc.container || {};
-  const ncCard = card("Nextcloud", pill(ncLevel(nc), cont.state || "unknown"),
-    big(http.answering ? "Online" : "Offline", null, http.answering ? "ok" : "bad"),
+  const ncCard = card("Nextcloud", pill(ncLevel(nc, st), st.maintenance && !http.answering ? "paused" : cont.state || "unknown"),
+    big(http.answering ? "Online" : st.maintenance ? "Paused" : "Offline", null, http.answering ? "ok" : st.maintenance ? "maint" : "bad"),
     kv([["Version", http.version || "—"], ["Response", http.answering ? fmt.num(http.ms, 0, " ms") : "—"], ["Memory", fmt.bytes(nc.mem)],
       (nc.updates || {}).server ? ["Update", h("span", { class: "warn-t" }, nc.updates.server + " available")] : null]));
   const tl = level(pi.temp, TH.temp_warn, TH.temp_bad), ml = level((pi.mem || {}).percent, TH.mem_warn, TH.mem_bad);
@@ -404,21 +434,47 @@ function networkCharts(H) {
 
 // ---- NAS
 function nasCards(st) {
-  const n = st.nas || {}, u = n.usage, A = st.actions || {};
-  const btn = A.remount ? h("div", { class: "btns" }, h("button", { class: "btn" + (n.state === "mounted" ? "" : " primary"), type: "button",
+  const n = st.nas || {}, u = n.usage, A = st.actions || {}, M = st.maintenance;
+  const btn = A.remount && !M ? h("div", { class: "btns" }, h("button", { class: "btn" + (n.state === "mounted" ? "" : " primary"), type: "button",
     onclick: e => { e.target.disabled = true; act("remount").finally(() => { e.target.disabled = false; }); } },
     n.state === "stale" ? "Force remount" : n.state === "mounted" ? "Remount (check)" : "Mount share")) : null;
-  return h("div", { class: "grid" },
-    card("Share", pill(nasLevel(n), n.state), big(n.mount || "—"),
+  const cards = [
+    card("Share", pill(nasLevel(n, st), M ? "maintenance" : n.state), big(n.mount || "—"),
       kv([["Source", n.source || "—"], ["Type", n.fstype ? `${n.fstype}${n.smb_version ? " · SMB " + n.smb_version : ""}` : "—"]]),
-      n.state === "stale" ? h("div", { class: "hint" }, "The share is still mounted but has stopped answering. That usually means the LinkStation or the WiFi blipped. Force remount detaches it and mounts it again.") : null,
+      n.state === "stale" && !M ? h("div", { class: "hint" }, "The share is still mounted but has stopped answering. That usually means the LinkStation or the WiFi blipped. Force remount detaches it and mounts it again.") : null,
       n.fstab_hint ? h("div", { class: "hint" }, "💡 ", n.fstab_hint) : null, btn),
     card("Space", null, big(u ? fmt.bytes(u.free) : "—", u ? "free" : ""), u ? meter(u.percent, level(u.percent, 80, 90)) : null,
       kv([["Used", u ? fmt.bytes(u.used) : "—"], ["Total", u ? fmt.bytes(u.total) : "—"], ["Full", u ? fmt.num(u.percent, 1, "%") : "—"]])),
     card("LinkStation", pill(n.reachable ? "ok" : "bad", n.reachable ? "Answering" : "Not answering"),
       big(fmt.num(n.ping_ms, 1), n.ping_ms !== null && n.ping_ms !== undefined ? "ms" : ""),
       kv([["Address", n.host || "—"], ["Ping", n.ping_ms !== null && n.ping_ms !== undefined ? "replies" : "no reply"],
-        ["File sharing (SMB)", n.smb_open ? h("span", { class: "ok-t" }, "open") : h("span", { class: "bad-t" }, "closed")]])));
+        ["File sharing (SMB)", n.smb_open ? h("span", { class: "ok-t" }, "open") : h("span", { class: "bad-t" }, "closed")]])),
+  ];
+  if (A.maintenance) cards.push(maintenanceCard(st));
+  const out = [h("div", { class: "grid" }, cards)];
+  if (A.maintenance) out.push(h("div", { class: "card danger-zone" }, h("h3", {}, "Danger zone"),
+    h("div", { class: "muted" }, "Emergency detach lazily unmounts the share, for when it's stuck or the NAS can't be reached (like in GhostAP's AP mode). Nextcloud is left alone. Use it before running apt or installers while the share is unreachable, so they can't freeze the Pi."),
+    h("div", { class: "btns" }, slowButton("Emergency detach", "danger", "Detaching…", "detach", {
+      title: "Detach the NAS share?", text: "Nextcloud won't see the photos until you bring it back online.", button: "Detach", danger: true }))));
+  return out;
+}
+function maintenanceCard(st) {
+  const M = st.maintenance;
+  if (!M) {
+    return card("Maintenance", pill("ok", "Off"),
+      h("div", {}, "Before an upgrade that includes NetworkManager, take the share down safely: this stops Nextcloud, then unmounts the share."),
+      h("div", { class: "btns" }, slowButton("Prepare for upgrade", "", "Stopping Nextcloud, unmounting…", "prepare", {
+        title: "Prepare for upgrade?", text: "Nextcloud will be offline until you bring it back online (or reboot).", button: "Prepare" })),
+      h("div", { class: "muted pad-top" }, "From the terminal: stampede nas prepare"));
+  }
+  return card("Maintenance", pill("maint", "On"),
+    big(fmt.dur(Date.now() / 1000 - M.since), "so far", "maint"),
+    kv([["Started", fmt.when(M.since)], ["Why", MAINT_KIND[M.mode] || M.mode], ["By", M.who || "—"]]),
+    h("div", { class: "hint" }, M.mode === "upgrade"
+      ? "Nextcloud is stopped and the share is unmounted. Run your upgrade, then bring it back online. A reboot also ends maintenance."
+      : "The share is detached. Bring it back online once the NAS is reachable again, or reboot."),
+    h("div", { class: "btns" }, onlineButton(false)),
+    h("div", { class: "muted pad-top" }, "From the terminal: stampede nas online"));
 }
 function nasCharts(H) {
   const S = H.series;
