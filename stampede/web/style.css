@@ -14,6 +14,7 @@
   --warn: #d69a12;
   --bad: #d9443f;
   --info: #3d7fd9;
+  --maint: #1fa3b5;
   --c1: #e07b39;
   --c2: #3d7fd9;
   --c3: #2f9e64;
@@ -297,3 +298,11 @@ td .btns { margin: 0; flex-wrap: nowrap; }
   .grid.overview .kv { font-size: 12px; }
   .span2 { grid-column: auto; }
 }
+.dot.maint { background: var(--maint); box-shadow: 0 0 0 3px rgba(31,163,181,.18); }
+.pill.maint { color: var(--maint); }
+.maint-t { color: var(--maint); }
+.banner.maint { border-left-color: var(--maint); }
+.banner li .btn { margin-left: 8px; }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  display: inline-block; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

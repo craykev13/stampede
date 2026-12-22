@@ -5,11 +5,27 @@ from __future__ import annotations
 ORDER = {"bad": 0, "warn": 1, "ok": 2}
 
 
-def evaluate(st: dict, th: dict) -> list[dict]:
+def evaluate(st: dict, th: dict, now: float | None = None) -> list[dict]:
     out: list[dict] = []
+    maint = st.get("maintenance")
+    now = now or st.get("ts") or 0
 
     def add(level, area, text):
+        # In maintenance mode the share being gone and Nextcloud being stopped are on purpose.
+        # Only those are hidden: the LinkStation itself not answering still shows.
+        if maint and (area == "nextcloud" or (area == "nas" and text.startswith("NAS share"))):
+            return
         out.append({"level": level, "area": area, "text": text})
+
+    if maint:
+        hours = max(0.0, (now - maint.get("since", now)) / 3600)
+        kind = "before an upgrade" if maint.get("mode") == "upgrade" else "after an emergency detach"
+        if hours >= th.get("maintenance_nag_hours", 3.0):
+            add("warn", "maintenance",
+                f"Maintenance mode has been on for {hours:.0f} h ({kind}). Bring it back online?")
+        else:
+            add("warn", "maintenance", f"Maintenance mode ({kind}): share unmounted"
+                + (", Nextcloud stopped" if maint.get("mode") == "upgrade" else ""))
 
     nas = st.get("nas") or {}
     state = nas.get("state")

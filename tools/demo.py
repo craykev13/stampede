@@ -84,6 +84,15 @@ def fill_history(s: store.Store, now: int, bad: bool) -> None:
         s.add_event(e[1], e[2], e[3], ts=e[0])
 
 
+MAINT: dict = {"state": None}
+DEMO_STEPS = {
+    "prepare": [("Stopping Nextcloud", 3.0), ("Unmounting the NAS share", 1.5), ("Saving maintenance state", 0.3)],
+    "online": [("Mounting the NAS share", 1.5), ("Checking the share answers", 0.6),
+               ("Starting Nextcloud", 2.0), ("Waiting for Nextcloud to answer", 4.0)],
+    "detach": [("Detaching the NAS share", 1.0), ("Saving maintenance state", 0.3)],
+}
+
+
 def fake_status(bad: bool, boot_at: float) -> dict:
     r = random.random
     now = time.time()
@@ -125,6 +134,14 @@ def fake_status(bad: bool, boot_at: float) -> dict:
         },
         "boot": {"boot_time": int(boot_at), "last_boot_clean": True, "boots_30d": 3, "unclean_30d": 1},
     }
+    m = MAINT["state"]
+    st["maintenance"] = m
+    if m:
+        st["nas"].update(state="not mounted", usage=None, source=None, fstype=None, smb_version=None)
+        if m["mode"] == "upgrade":
+            st["nextcloud"]["container"]["state"] = "exited"
+            st["nextcloud"]["http"] = {"answering": False}
+            st["nextcloud"]["mem"] = None
     st["problems"] = health.evaluate(st, config.DEFAULTS["thresholds"])
     st["overall"] = health.overall(st["problems"])
     return st
@@ -134,6 +151,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bad", action="store_true", help="show a stuck NAS share")
     ap.add_argument("--port", type=int, default=8490)
+    ap.add_argument("--maint", action="store_true", help="start in maintenance mode (40 min in)")
     args = ap.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="stampede-demo-")
@@ -145,6 +163,9 @@ def main() -> None:
     now = int(time.time())
     fill_history(s, now, args.bad)
     boot_at = time.time() - 3 * 86400 - 4 * 3600
+    if args.maint:
+        MAINT["state"] = {"mode": "upgrade", "since": int(time.time()) - 2400, "who": "terminal"}
+    print(f"Agent socket: {tmp}/{agent.SOCKET_NAME}  (CLI: STAMPEDE_RUN={tmp} python3 -m stampede ...)")
 
     srv = socket.socket(socket.AF_UNIX)
     srv.bind(os.path.join(tmp, agent.SOCKET_NAME))
@@ -167,6 +188,26 @@ def main() -> None:
                 resp = {"ok": True, "containers": [
                     {"name": "nextcloud", "id": "3f2a9c1d7b44", "image": "nextcloud:latest", "state": "running",
                      "status": "Up 3 days", "ports": ["8080→80/tcp"], "created": now - 90 * 86400}]}
+            elif op == "action" and req.get("action") in DEMO_STEPS:
+                what = req["action"]
+                steps = DEMO_STEPS[what]
+                for i, (label, secs) in enumerate(steps, 1):
+                    if req.get("stream"):
+                        conn.sendall(json.dumps({"progress": label, "step": i, "of": len(steps)}).encode() + b"\n")
+                    time.sleep(secs)
+                if what == "online":
+                    MAINT["state"] = None
+                    s.add_event("maintenance", "ok", "Back online: NAS share mounted, Nextcloud answering (demo)")
+                    resp = {"ok": True, "message": "Back online. The share is mounted and Nextcloud is answering."}
+                elif MAINT["state"] and what == "prepare":
+                    resp = {"ok": False, "error": "Already in maintenance mode. Use 'Bring back online' first."}
+                else:
+                    MAINT["state"] = MAINT["state"] or {
+                        "mode": "upgrade" if what == "prepare" else "emergency",
+                        "since": int(time.time()) - (2400 if args.maint else 0), "who": "demo"}
+                    s.add_event("maintenance", "info" if what == "prepare" else "warn", f"(demo) {what}")
+                    resp = {"ok": True, "message": "Ready for the upgrade. Nextcloud is stopped and the share is unmounted."
+                            if what == "prepare" else "Share detached."}
             elif op == "action":
                 s.add_event("action", "info", f"(demo) {req.get('action')} {req.get('target') or ''}".strip())
                 resp = {"ok": True, "message": f"Demo: pretended to {req.get('action')}"}

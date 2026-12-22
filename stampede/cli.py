@@ -14,7 +14,7 @@ import time
 from stampede import __version__, config
 
 USE_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-COLORS = {"ok": "32", "warn": "33", "bad": "31", "dim": "2", "bold": "1", "accent": "38;5;208"}
+COLORS = {"ok": "32", "warn": "33", "bad": "31", "dim": "2", "bold": "1", "accent": "38;5;208", "cyan": "36"}
 
 
 def c(text: str, kind: str) -> str:
@@ -43,10 +43,10 @@ def human_dur(sec) -> str:
     return f"{d}d {h}h" if d else f"{h}h {m}m" if h else f"{m}m"
 
 
-def _ask(req: dict) -> dict:
+def _ask(req: dict, timeout: float = 10, on_progress=None) -> dict:
     from stampede.agent import ask
     try:
-        return ask(req, timeout=10)
+        return ask(req, timeout=timeout, on_progress=on_progress)
     except PermissionError:
         sys.exit("Permission denied talking to the agent. Try: sudo stampede " + " ".join(sys.argv[1:]))
     except OSError:
@@ -68,7 +68,14 @@ def cmd_status(args) -> int:
     print()
     print(f"  {c('STAMPEDE', 'accent')} {c(st['hostname'], 'bold')}  {dot(st['overall'])} {head}")
     print()
+    m = st.get("maintenance")
+    if m:
+        since = time.strftime("%b %d %H:%M", time.localtime(m["since"]))
+        print(f"    {c('●', 'cyan')} Maintenance mode since {since}. "
+              f"Run 'stampede nas online' when done.")
     for p in st["problems"]:
+        if p["area"] == "maintenance":
+            continue
         print(f"    {dot(p['level'])} {p['text']}")
     if st["problems"]:
         print()
@@ -134,12 +141,52 @@ def cmd_led_test(args) -> int:
     r = _ask({"op": "led_test"})
     if not r.get("ok"):
         sys.exit(r.get("error", "LED test failed"))
-    print("Watch the LED. It should show, one at a time:")
-    for color in r["order"]:
-        print(f"  {color}", flush=True)
-        time.sleep(r["step"])
-    print("Then it goes back to normal. Wrong color? See the README's LED section.")
+    from stampede.progress import Progress
+    with Progress("Watch the LED. It should show each of these in turn:", total=len(r["order"])) as p:
+        for color in r["order"]:
+            p.step(color)
+            time.sleep(r["step"])
+    print("It's back to normal now. Wrong color? See the README's LED section.")
     return 0
+
+
+NAS_TITLES = {
+    "prepare": "Preparing for upgrade: stopping Nextcloud and unmounting the NAS share",
+    "online": "Bringing it back online: mounting the share and starting Nextcloud",
+    "detach": "Emergency detach: lazy-unmounting the NAS share (Nextcloud is left alone)",
+}
+
+
+def cmd_nas(args) -> int:
+    from stampede.progress import Progress
+    if args.what == "show":
+        st = (_ask({"op": "status"}).get("status") or {})
+        nas, m = st.get("nas") or {}, st.get("maintenance")
+        print(f"NAS share {nas.get('mount', '?')}: {nas.get('state', '?')}")
+        if m:
+            since = time.strftime("%b %d %H:%M", time.localtime(m["since"]))
+            print(f"Maintenance mode ({m['mode']}) since {since}. Run 'stampede nas online' when done.")
+        else:
+            print("Not in maintenance mode.")
+        return 0
+    if args.what == "detach" and not args.yes:
+        if input("Detach the NAS share now? Nextcloud won't see the photos until it's back. [y/N] ").strip().lower() != "y":
+            print("Left as it was.")
+            return 1
+    p = Progress(NAS_TITLES[args.what], total={"prepare": 3, "online": 4, "detach": 2}[args.what])
+    with p:
+        def on_progress(label, step, total):
+            p.total = total or p.total
+            p.step(label)
+        r = _ask({"op": "action", "action": args.what, "who": "terminal"}, timeout=200, on_progress=on_progress)
+        if not r.get("ok"):
+            p.fail(r.get("error", "failed"))
+    if r.get("ok"):
+        print(r.get("message", "Done."))
+        if args.what == "prepare":
+            print("Now run your upgrade, then: stampede nas online  (or just reboot)")
+        return 0
+    return 1
 
 
 def cmd_password(args) -> int:
@@ -209,6 +256,10 @@ def main(argv=None) -> int:
     sp.set_defaults(fn=cmd_events)
     sub.add_parser("password", help="set the admin page password").set_defaults(fn=cmd_password)
     sub.add_parser("led-test", help="cycle the status LED through every color").set_defaults(fn=cmd_led_test)
+    sp = sub.add_parser("nas", help="maintenance: prepare (before upgrades), online, detach, show")
+    sp.add_argument("what", choices=["prepare", "online", "detach", "show"], nargs="?", default="show")
+    sp.add_argument("-y", "--yes", action="store_true", help="don't ask before an emergency detach")
+    sp.set_defaults(fn=cmd_nas)
     sp = sub.add_parser("config", help="print the settings in use")
     sp.add_argument("--example", action="store_true", help="print a full example settings file")
     sp.set_defaults(fn=cmd_config)
