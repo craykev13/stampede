@@ -115,10 +115,7 @@ If the colors come out swapped, swap the pin numbers in `[led]`. If it's lit whe
 
 ## Command line
 
-Anything that takes a while (installing, maintenance steps, the LED test) shows a progress bar: a bison running down a dusty trail, with each finished step ticked off and timed. In logs or pipes it falls back to plain lines. Set `STAMPEDE_ASCII=1` if your terminal can't show the emoji.
-
-![progress bar](docs/progress.gif)
-
+Anything that takes a while (installing, maintenance steps, the LED test) shows a progress bar with each finished step ticked off and timed. In logs or pipes it falls back to plain lines. Set `STAMPEDE_ASCII=1` if your terminal can't show the emoji.
 
 ```bash
 stampede status        # the whole picture in the terminal (exit code 0 = all good)
