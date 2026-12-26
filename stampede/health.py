@@ -51,9 +51,6 @@ def evaluate(st: dict, th: dict, now: float | None = None) -> list[dict]:
         add("bad", "nextcloud", "Nextcloud container is running but the web page isn't answering")
     if http.get("maintenance"):
         add("warn", "nextcloud", "Nextcloud is in maintenance mode")
-    upd = nc.get("updates") or {}
-    if upd.get("server"):
-        add("warn", "nextcloud", f"Nextcloud {upd['server']} is available")
 
     pi = st.get("pi") or {}
     temp = pi.get("temp")
