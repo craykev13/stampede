@@ -344,9 +344,9 @@ function overviewCards(st) {
   const probs = st.problems || [];
   const onlyMaint = probs.length && probs.every(p => p.area === "maintenance");
   const lvl = onlyMaint ? "maint" : st.overall;
-  const head = { ok: ["🦬", "All quiet on the range", "The herd is calm. Everything is running."],
+  const head = { ok: ["💠", "All systems operational", "All monitored services are healthy."],
     maint: ["🛠️", "Maintenance mode", "Nextcloud and the share are down on purpose. Everything else is fine."],
-    warn: ["⚠️", "Heads up", "A few things are worth a look."],
+    warn: ["⚠️", "Attention required", "One or more monitored services report a warning."],
     bad: ["🚨", "Something needs attention", "Your NAS isn't fully working right now."] }[lvl];
   const banner = h("div", { class: "banner " + lvl }, h("span", { class: "ico" }, head[0]),
     h("div", {}, h("h3", {}, head[1]), h("div", { class: "muted" }, head[2]),
