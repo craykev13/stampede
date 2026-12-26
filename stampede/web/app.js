@@ -378,7 +378,7 @@ function overviewCards(st) {
   const http = nc.http || {}, cont = nc.container || {};
   const ncCard = card("Nextcloud", pill(ncLevel(nc, st), st.maintenance && !http.answering ? "paused" : cont.state || "unknown"),
     big(http.answering ? "Online" : st.maintenance ? "Paused" : "Offline", null, http.answering ? "ok" : st.maintenance ? "maint" : "bad"),
-    kv([["Version", http.version || "—"], ["Response", http.answering ? fmt.num(http.ms, 0, " ms") : "—"], ["Memory", fmt.bytes(nc.mem)]]);
+    kv([["Version", http.version || "—"], ["Response", http.answering ? fmt.num(http.ms, 0, " ms") : "—"], ["Memory", fmt.bytes(nc.mem)]]));
   const tl = level(pi.temp, TH.temp_warn, TH.temp_bad), ml = level((pi.mem || {}).percent, TH.mem_warn, TH.mem_bad);
   const piCard = card("Pi", pill(areaLevel(st, "pi"), areaLevel(st, "pi") === "ok" ? "Healthy" : "Check"),
     big(fmt.num(pi.temp, 1), "°C", tl),
