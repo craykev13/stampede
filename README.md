@@ -1,4 +1,4 @@
-<p align="center"><img src="stampede/web/logo.svg?v=3" width="88" alt=""></p>
+<p align="center"><img src="https://raw.githubusercontent.com/craykev13/stampede/main/stampede/web/logo.svg" width="88" alt=""></p>
 
 <h1 align="center">Stampede</h1>
 <p align="center">A small admin page for a Raspberry Pi NAS server.<br>
